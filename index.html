@@ -936,6 +936,86 @@
   @media (prefers-reduced-motion: no-preference) {
     .toast { transition: opacity .2s ease, transform .2s ease; }
   }
+  /* 「元に戻す」付きのトースト。押せるようにするのは、ボタンがあって見えている間だけ */
+  .toast-visible.toast-with-action {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    padding: 4px 6px 4px 18px;
+    text-align: left;
+  }
+  .toast-action {
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    background: none;
+    border: none;
+    color: #ffd9b8;
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  /* ▼ 新しくなったこと（ホームのお知らせと、いちばん下の一覧） */
+  .change-items { margin: 0; padding-left: 1.2em; font-size: 13px; line-height: 1.7; color: var(--color-text); }
+  .whats-new-ok { min-height: 44px; margin-top: 12px; }
+  .change-log { margin-top: 20px; font-size: 13px; color: var(--color-text-sub); }
+  .change-log summary { min-height: 44px; line-height: 44px; cursor: pointer; }
+  .change-log-entry { margin: 0 0 16px; }
+  .change-log-entry h3 { margin: 0 0 4px; font-size: 13px; color: var(--color-text); }
+  /* ▼ カレンダーの献立をつかんで動かす */
+  .calendar-drag-hint {
+    margin: -6px 8px 8px;
+    font-size: 12px;
+    color: var(--color-text-sub);
+    text-align: center;
+  }
+  /* 長押しで文字の選択やコピーのメニューが出ないようにする */
+  .calendar-has-menu {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  body.calendar-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
+  /* プレースホルダー：元の日に点線の枠を残す */
+  .calendar-cell.calendar-drag-from {
+    border-style: dashed;
+    border-color: var(--color-primary);
+    background: transparent;
+  }
+  .calendar-drag-from .calendar-menu-label { visibility: hidden; }
+  /* ドロップゾーン：指を重ねた日に色を付ける（枠はマスの内側に引き、並びを動かさない） */
+  .calendar-cell.calendar-drop-over {
+    background: rgba(224, 138, 79, 0.45); /* 今日のマス（薄い色）と見分けがつく濃さ */
+    outline: 3px solid var(--color-primary);
+    outline-offset: -3px;
+  }
+  /* 持ち上げ：指で隠れないよう、指の少し上に浮かせる */
+  .calendar-ghost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 90;
+    width: 148px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--color-surface);
+    border: 2px solid var(--color-primary);
+    box-shadow: 0 10px 24px rgba(74, 60, 48, 0.30);
+    pointer-events: none;
+  }
+  .calendar-ghost-name {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .calendar-ghost-to { margin-top: 3px; font-size: 12px; color: var(--color-primary-dark); font-weight: 700; }
 </style>
 </head>
 <body>
@@ -950,6 +1030,7 @@
       <div id="today-menu-card-container"></div>
       <div id="rating-prompt-card-container"></div>
       <div id="backup-notice-container"></div>
+      <div id="whats-new-container"></div>
 
       <p class="home-greeting">今週も献立づくり、おつかれさまです。焦らなくて大丈夫です、無理のない範囲で選んでくださいね。</p>
 
@@ -988,6 +1069,11 @@
       </div>
 
       <button class="btn" id="btn-generate-menu" disabled>献立を考えてもらう</button>
+
+      <details class="change-log" id="change-log">
+        <summary>これまでに新しくなったこと</summary>
+        <div id="change-log-list"></div>
+      </details>
     </section>
 
     <!-- 提案結果画面 -->
@@ -1160,6 +1246,7 @@
           <h2 id="calendar-month-label">-</h2>
           <button class="icon-btn" id="btn-calendar-next-month" aria-label="翌月">›</button>
         </div>
+        <p class="calendar-drag-hint" id="calendar-drag-hint" style="display:none;">献立を長押しすると、別の日へ動かせます</p>
         <div class="calendar-weekdays">
           <span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span><span>日</span>
         </div>
@@ -1343,16 +1430,28 @@ function formatDateLocal(date) {
 // ==========================================================
 let toastTimer = null;
 
-function showToast(message, kind) {
+// action を渡すと { label, onClick } のボタン付きになる（取り消し用。読んで押す時間が要るので長めに出す）
+function showToast(message, kind, action) {
   const el = document.getElementById('toast');
   if (!el) return;
   el.textContent = message;
-  el.className = 'toast' + (kind === 'error' ? ' toast-error' : '');
+  el.className = 'toast' + (kind === 'error' ? ' toast-error' : '') + (action ? ' toast-with-action' : '');
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action';
+    btn.textContent = action.label;
+    btn.addEventListener('click', () => {
+      el.classList.remove('toast-visible');
+      action.onClick();
+    });
+    el.appendChild(btn);
+  }
   // 連続で押されてもアニメーションが確実に出るよう、いったん状態を確定させる
   void el.offsetWidth;
   el.classList.add('toast-visible');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('toast-visible'), 2400);
+  toastTimer = setTimeout(() => el.classList.remove('toast-visible'), action ? 6000 : 2400);
 }
 
 // ==========================================================
@@ -1436,6 +1535,9 @@ function showScreen(name) {
   }
   if (name === 'settings' && typeof renderBackupInfo === 'function') {
     renderBackupInfo();
+  }
+  if (name === 'home' && typeof renderWhatsNew === 'function') {
+    renderWhatsNew();
   }
   if (name === 'home' && typeof renderTodayCard === 'function') {
     renderTodayCard();
@@ -3313,6 +3415,84 @@ document.getElementById('btn-copy-list').addEventListener('click', async () => {
 });
 
 // ==========================================================
+// ホーム画面: 新しくなったこと
+//   アプリを直したら、この一覧のいちばん上に1件足す（使う人の言葉で、3行くらいまで）
+//   まだ読んでいない人には、最新の1件がホームの上のほうに出る
+// ==========================================================
+const CHANGE_LOG = [
+  {
+    date: '2026-12-23',
+    title: 'カレンダーの献立を、つかんで動かせます',
+    items: [
+      '献立を長押しして、別の日に重ねて離すと動きます',
+      '献立がある日に重ねると、2日分が入れ替わります',
+      '間違えたら、下に出る「元に戻す」で戻せます'
+    ]
+  },
+  {
+    date: '2026-11-09',
+    title: '買い物リストと★まわりを直しました',
+    items: [
+      '買い物リストを、日付の範囲で作れます',
+      '買い物のチェックは、もう一度押すと戻せます',
+      '★4以上の料理から選べます。★はAIの提案にも効きます',
+      'AIの料理を定番に入れられます',
+      '「作らなかった」を押すと、評価を聞かれなくなります'
+    ]
+  }
+];
+
+function buildChangeItems(entry) {
+  const ul = document.createElement('ul');
+  ul.className = 'change-items';
+  entry.items.forEach((text) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    ul.appendChild(li);
+  });
+  return ul;
+}
+
+function renderWhatsNew() {
+  const latest = CHANGE_LOG[0];
+  const container = document.getElementById('whats-new-container');
+  container.innerHTML = '';
+  // 初めて使う人には「新しくなった」が意味をなさないので、献立が1つでもある人にだけ出す
+  const isUser = StorageService.get('adoptedHistory', []).length > 0;
+  if (isUser && StorageService.get('whatsNewSeen', '') < latest.date) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    const label = document.createElement('p');
+    label.className = 'today-menu-label';
+    label.textContent = '新しくなったこと';
+    const heading = document.createElement('h2');
+    heading.textContent = latest.title;
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn-small whats-new-ok';
+    okBtn.textContent = 'わかりました';
+    okBtn.addEventListener('click', () => {
+      StorageService.set('whatsNewSeen', latest.date);
+      container.innerHTML = '';
+    });
+    card.append(label, heading, buildChangeItems(latest), okBtn);
+    container.appendChild(card);
+  }
+
+  const list = document.getElementById('change-log-list');
+  list.innerHTML = '';
+  CHANGE_LOG.forEach((entry) => {
+    const section = document.createElement('section');
+    section.className = 'change-log-entry';
+    const heading = document.createElement('h3');
+    const [, month, day] = entry.date.split('-').map(Number);
+    heading.textContent = `${month}月${day}日　${entry.title}`;
+    section.append(heading, buildChangeItems(entry));
+    list.appendChild(section);
+  });
+}
+
+// ==========================================================
 // ホーム画面: 今日の献立カード
 // ==========================================================
 function getTodayEntries() {
@@ -3454,6 +3634,8 @@ function renderCalendarScreen() {
 
   const grid = document.getElementById('calendar-grid');
   grid.innerHTML = '';
+  document.getElementById('calendar-drag-hint').style.display =
+    plannedByDate.size > 0 && !StorageService.get('calendarDragDone', false) ? 'block' : 'none';
 
   for (let i = 0; i < firstWeekday; i++) {
     const blank = document.createElement('div');
@@ -3465,6 +3647,7 @@ function renderCalendarScreen() {
     const dateStr = formatDateLocal(new Date(year, month, day));
     const cell = document.createElement('div');
     cell.className = 'calendar-cell calendar-clickable';
+    cell.dataset.date = dateStr; // つかんで動かすときの目印
     if (dateStr === todayStr) cell.classList.add('calendar-today');
 
     const dayNum = document.createElement('div');
@@ -3504,6 +3687,184 @@ function renderCalendarScreen() {
     grid.appendChild(cell);
   }
 }
+
+// 2つの日の夕食を取り替える。片方が空なら、移すのと同じになる（お昼ごはんとメモは動かさない）
+function swapDinnerDates(dateA, dateB) {
+  const history = StorageService.get('adoptedHistory', []);
+  history.forEach((item) => {
+    if (item.plannedDate === dateA) item.plannedDate = dateB;
+    else if (item.plannedDate === dateB) item.plannedDate = dateA;
+  });
+  StorageService.set('adoptedHistory', history);
+}
+
+// ----------------------------------------------------------
+// カレンダーの献立をつかんで動かす
+//   指：長押しでつかむ（すぐ動かしたらスクロールのまま）／マウス：そのまま引っぱる
+//   重ねた日に献立があれば入れ替え、空なら移動、カレンダーの外なら元の日へ戻る
+// ----------------------------------------------------------
+(() => {
+  const HOLD_MS = 350; // 長押しとみなす時間
+  const SLOP = 8;      // これより動いたら長押しではない（px）
+  const EDGE = 70;     // 画面の端からこの範囲に入ると一覧を送る（px）
+  const grid = document.getElementById('calendar-grid');
+  let drag = null;         // つかんでいる間の情報
+  let swallowClick = false; // 離した直後のタップで詳しい画面が開くのを防ぐ
+
+  const cellOf = (dateStr) => grid.querySelector(`.calendar-cell[data-date="${dateStr}"]`);
+  const dayOf = (dateStr) => Number(dateStr.slice(8));
+
+  grid.addEventListener('pointerdown', (e) => {
+    if (drag) { // 2本目の指が触れたら、つかむ前ならやめる（拡大の操作とぶつけない）
+      if (!drag.active) finish(false);
+      return;
+    }
+    if (e.button !== 0) return;
+    const cell = e.target.closest('.calendar-has-menu');
+    if (!cell) return;
+    drag = {
+      id: e.pointerId, mouse: e.pointerType === 'mouse', from: cell.dataset.date,
+      name: cell.querySelector('.calendar-menu-label').textContent,
+      startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
+      active: false, moved: false, over: null, ghost: null, frame: 0,
+      timer: e.pointerType === 'mouse' ? 0 : setTimeout(lift, HOLD_MS)
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey);
+  });
+
+  function onMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const far = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) > SLOP;
+    if (!drag.active) {
+      if (!far) return;
+      if (!drag.mouse) { finish(false); return; } // 長押しの前に動いた＝スクロール
+      lift();
+    }
+    if (far) drag.moved = true;
+    follow();
+  }
+  function onUp(e) { if (drag && e.pointerId === drag.id) finish(true); }
+  function onCancel(e) { if (drag && e.pointerId === drag.id) finish(false); }
+  function onKey(e) { if (e.key === 'Escape') finish(false); }
+
+  // つかんだ：札を浮かせ、元の日に点線の枠を残す
+  function lift() {
+    drag.active = true;
+    drag.occupied = new Set(getPlannedByDate().keys());
+    drag.ghost = document.createElement('div');
+    drag.ghost.className = 'calendar-ghost';
+    const name = document.createElement('div');
+    name.className = 'calendar-ghost-name';
+    name.textContent = drag.name;
+    drag.to = document.createElement('div');
+    drag.to.className = 'calendar-ghost-to';
+    drag.ghost.append(name, drag.to);
+    document.body.appendChild(drag.ghost);
+    document.body.classList.add('calendar-dragging');
+    cellOf(drag.from).classList.add('calendar-drag-from');
+    follow();
+    drag.frame = requestAnimationFrame(scrollAtEdge);
+  }
+
+  // 指についていき、重ねた日に色を付け、離すとどうなるかを札に書く
+  function follow() {
+    const half = drag.ghost.offsetWidth / 2 + 6;
+    const x = Math.min(Math.max(drag.x, half), window.innerWidth - half);
+    drag.ghost.style.transform = `translate(${x}px, ${drag.y - 26}px) translate(-50%, -100%) rotate(-2deg)`;
+    const hit = document.elementFromPoint(drag.x, drag.y);
+    const cell = hit && hit.closest('#calendar-grid .calendar-cell[data-date]');
+    const over = cell && cell.dataset.date !== drag.from ? cell.dataset.date : null;
+    if (over !== drag.over) {
+      if (drag.over) cellOf(drag.over).classList.remove('calendar-drop-over');
+      if (over) cell.classList.add('calendar-drop-over');
+      drag.over = over;
+    }
+    if (over) drag.to.textContent = drag.occupied.has(over) ? `${dayOf(over)}日と入れ替え` : `${dayOf(over)}日へ移す`;
+    else drag.to.textContent = cell ? '動かしたい日へ' : '離すと元に戻ります';
+  }
+
+  // 上下の端に寄せている間、画面を少しずつ送る
+  function scrollAtEdge() {
+    if (!drag || !drag.active) return;
+    const top = document.querySelector('header').getBoundingClientRect().bottom + EDGE;
+    const bottom = document.getElementById('tab-bar').getBoundingClientRect().top - EDGE;
+    const step = drag.y < top ? -6 : drag.y > bottom ? 6 : 0;
+    if (step && drag.moved) {
+      const before = window.scrollY;
+      window.scrollBy(0, step);
+      if (window.scrollY !== before) follow();
+    }
+    drag.frame = requestAnimationFrame(scrollAtEdge);
+  }
+
+  function finish(commit) {
+    const d = drag;
+    drag = null;
+    clearTimeout(d.timer);
+    cancelAnimationFrame(d.frame);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('keydown', onKey);
+    if (!d.active) return;
+
+    swallowClick = true;
+    setTimeout(() => { swallowClick = false; }, 350);
+    document.body.classList.remove('calendar-dragging');
+    if (d.over) cellOf(d.over).classList.remove('calendar-drop-over');
+
+    if (commit && d.over) {
+      d.ghost.remove();
+      const swapped = d.occupied.has(d.over);
+      swapDinnerDates(d.from, d.over);
+      StorageService.set('calendarDragDone', true);
+      renderCalendarScreen();
+      showToast(
+        swapped ? `${dayOf(d.from)}日と${dayOf(d.over)}日を入れ替えました` : `${dayOf(d.over)}日へ移しました`,
+        null,
+        { label: '元に戻す', onClick: () => { swapDinnerDates(d.from, d.over); refreshActiveScreen(); } }
+      );
+      return;
+    }
+    if (commit && !d.moved) { // 長めに押しただけ：ふつうのタップと同じに扱う
+      d.ghost.remove();
+      cellOf(d.from).classList.remove('calendar-drag-from');
+      openDayDetail(d.from);
+      return;
+    }
+    flyBack(d);
+  }
+
+  // 置けない所で離した：札を元の日へ戻してから片づける
+  function flyBack(d) {
+    const cell = cellOf(d.from);
+    const clean = () => { d.ghost.remove(); if (cell) cell.classList.remove('calendar-drag-from'); };
+    if (!cell || matchMedia('(prefers-reduced-motion: reduce)').matches) { clean(); return; }
+    const r = cell.getBoundingClientRect();
+    const back = d.ghost.animate(
+      [{ transform: d.ghost.style.transform, opacity: 1 },
+       { transform: `translate(${r.left + r.width / 2}px, ${r.top + r.height / 2}px) translate(-50%, -50%) scale(0.4)`, opacity: 0.4 }],
+      { duration: 200, easing: 'ease-out' }
+    );
+    back.onfinish = clean;
+    back.oncancel = clean;
+  }
+
+  // つかんでいる間だけ画面のスクロールを止める（passive:false でないと止められない）
+  grid.addEventListener('touchmove', (e) => { if (drag && drag.active) e.preventDefault(); }, { passive: false });
+  // 長押しで出る機種のメニューを止める（右クリックは drag が無いので今までどおり）
+  grid.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
+  grid.addEventListener('click', (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.stopPropagation();
+  }, true);
+})();
 
 // 日付文字列(YYYY-MM-DD)を「8月27日（木）」形式に整形する
 function formatDateLabelJa(dateStr) {
